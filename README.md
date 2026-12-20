@@ -1,6 +1,8 @@
-# LLM 预算守卫
+![预算控制](logo.png)
 
-给 AstrBot 的所有聊天模型调用加一道全局预算闸门。插件 ID 为 `astrbot_plugin_llm_budget_guard`，当前版本 v1.0.0。
+# 预算控制
+
+给 AstrBot 的所有聊天模型调用加一道全局预算闸门。插件 ID 为 `llm_ji`，当前版本 v1.0.1。
 
 它只管模型调用：主 Agent、工具循环、上下文压缩、知识库、图片描述，以及插件调用 LLM，全都经过同一个闸门。指令管线不受影响，唯一的管理指令「查看限制」在模型被停用时也能用。
 
@@ -35,7 +37,7 @@ AstrBot 自带的用量统计只负责记账，不会在额度快烧完时踩刹
 输出样例：
 
 ```text
-LLM 预算守卫
+预算控制
 模式：每日预算、报错熔断
 今日：30,728,185 / 40,000,000 tokens（76.8%）
 剩余：9,271,815
@@ -119,16 +121,18 @@ LLM 预算守卫
 
 AstrBot 管理面板「插件」页上传 zip 包。覆盖安装需先卸载旧的（不要勾选「删除数据」）。
 
+从旧 ID `astrbot_plugin_llm_budget_guard` 升级时，先卸载旧版且不要删除数据，再安装 `llm_ji`；新版状态目录为 `data/plugin_data/llm_ji/`，配置页请重新确认一次。
+
 首次安装会读取 AstrBot 的 `chat_request_stats` 作为当天基线，不会因为安装插件把当天用量清零。如果当天用量已经超过 4000 万，装完会立即进入每日预算停用；想先观察可先把 `enabled` 关掉或调高上限。
 
 ## 装完先验这几条
 
 - 管理员发 `/查看限制`，能返回模式、今日用量、状态和已挂载 Provider 数。
 - 普通成员发 `/查看限制`，应无权限执行。
-- 看日志有「LLM预算守卫：已挂载 N 个 Provider 类」。
+- 看日志有「预算控制：已挂载 N 个 Provider 类」。
 - 把 `enabled` 关掉后发一条普通聊天，确认只统计不拦截；再打开。
 - 需要验证拦截时，在测试分身或临时把上限调低，确认被拦后指令仍可用、状态显示恢复时间。
-- 检查状态文件 `data/plugin_data/astrbot_plugin_llm_budget_guard/state.json` 有写入。
+- 检查状态文件 `data/plugin_data/llm_ji/state.json` 有写入。
 
 ## 数据与边界
 
@@ -141,7 +145,7 @@ AstrBot 管理面板「插件」页上传 zip 包。覆盖安装需先卸载旧�
 
 ## 环境要求
 
-- AstrBot >= 4.30.5
+- AstrBot >= 4.30.0
 - 无第三方依赖
-- 状态文件：`data/plugin_data/astrbot_plugin_llm_budget_guard/state.json`
+- 状态文件：`data/plugin_data/llm_ji/state.json`
 - 更新日志：[CHANGELOG.md](CHANGELOG.md)

@@ -1,3 +1,3 @@
-"""LLM 预算守卫 AstrBot plugin."""
+"""预算控制 AstrBot plugin."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

@@ -12,14 +12,14 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
-from astrbot_plugin_llm_budget_guard.core.guard import (  # noqa: E402
+from llm_ji.core.guard import (  # noqa: E402
     BudgetGuard,
     BlockReason,
     LLMBudgetBlocked,
     active_time_segment,
     classify_error,
 )
-from astrbot_plugin_llm_budget_guard.core.settings import (  # noqa: E402
+from llm_ji.core.settings import (  # noqa: E402
     GuardConfig,
     SourceLimit,
     normalize_source_key,

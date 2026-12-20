@@ -26,7 +26,7 @@ from .settings import (
     normalize_source_key,
 )
 
-_PLUGIN_LOGGER_NAME = "astrbot.plugin.astrbot_plugin_llm_budget_guard"
+_PLUGIN_LOGGER_NAME = "astrbot.plugin.llm_ji"
 _logger = logging.getLogger(_PLUGIN_LOGGER_NAME)
 
 

@@ -1,4 +1,4 @@
-"""LLM 预算守卫（astrbot_plugin_llm_budget_guard）插件入口。
+"""预算控制（llm_ji）插件入口。
 
 把 AstrBot 的聊天模型调用统一挂到预算闸门下：每日 token 上限、分时段资源节省、
 手动临时停用、报错熔断，以及可选的按来源限额。只拦截模型调用，不拦指令管线。
@@ -35,7 +35,7 @@ from .core.settings import (
     GuardConfig,
 )
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def _plugin_data_dir() -> Path:
@@ -97,7 +97,7 @@ class LLMBudgetGuardPlugin(Star):
             getattr(self.context, "provider_manager", None)
         )
         self.logger.info(
-            "LLM预算守卫：已挂载 %s 个 Provider 类，覆盖 %s 个聊天 Provider 实例",
+            "预算控制：已挂载 %s 个 Provider 类，覆盖 %s 个聊天 Provider 实例",
             self._provider_count,
             self._provider_instance_count,
         )
@@ -108,17 +108,17 @@ class LLMBudgetGuardPlugin(Star):
         )
         snap = self.guard.snapshot()
         self.logger.info(
-            "LLM预算守卫启动：模式=%s 今日=%s/%s tokens Provider 类=%s（聊天实例待 AstrBot 加载完成后统计）",
+            "预算控制启动：模式=%s 今日=%s/%s tokens Provider 类=%s（聊天实例待 AstrBot 加载完成后统计）",
             "、".join(snap["mode_labels"]) or "未启用",
             f"{snap['daily_used']:,}",
             f"{snap['daily_limit']:,}",
             self._provider_count,
         )
         if self._db_ok:
-            self.logger.info("LLM预算守卫：chat_request_stats 可读，已按数据库基线对账")
+            self.logger.info("预算控制：chat_request_stats 可读，已按数据库基线对账")
         else:
             self.logger.warning(
-                "LLM预算守卫：chat_request_stats 暂不可读，当前用状态文件/内存计数"
+                "预算控制：chat_request_stats 暂不可读，当前用状态文件/内存计数"
             )
 
     async def terminate(self) -> None:
@@ -139,7 +139,7 @@ class LLMBudgetGuardPlugin(Star):
             self.patcher.uninstall()
         if self.guard is not None:
             self.guard.save_state()
-        self.logger.info("LLM预算守卫已停止，Provider 包装已还原")
+        self.logger.info("预算控制已停止，Provider 包装已还原")
 
     @filter.on_astrbot_loaded()
     async def _on_astrbot_loaded(self) -> None:
@@ -149,7 +149,7 @@ class LLMBudgetGuardPlugin(Star):
                 getattr(self.context, "provider_manager", None)
             )
             self.logger.info(
-                "LLM预算守卫：AstrBot 加载完成，Provider 类=%s，聊天实例=%s",
+                "预算控制：AstrBot 加载完成，Provider 类=%s，聊天实例=%s",
                 self._provider_count,
                 self._provider_instance_count,
             )
@@ -177,7 +177,7 @@ class LLMBudgetGuardPlugin(Star):
                         self._provider_count = count
                         self._provider_instance_count = instances
                         self.logger.info(
-                            "LLM预算守卫：Provider 扫描更新为 %s 个类，覆盖 %s 个聊天实例",
+                            "预算控制：Provider 扫描更新为 %s 个类，覆盖 %s 个聊天实例",
                             count,
                             instances,
                         )
@@ -186,7 +186,7 @@ class LLMBudgetGuardPlugin(Star):
             except asyncio.CancelledError:
                 raise
             except Exception:
-                self.logger.exception("LLM预算守卫维护循环异常")
+                self.logger.exception("预算控制维护循环异常")
 
     async def _reconcile_db(self, initial: bool = False) -> UsageSnapshot | None:
         guard = self.guard
@@ -203,7 +203,7 @@ class LLMBudgetGuardPlugin(Star):
             message = f"{type(exc).__name__}: {exc}"
             if message != self._last_db_error:
                 self.logger.warning(
-                    "LLM预算守卫：读取 chat_request_stats 失败，暂用内存计数：%s",
+                    "预算控制：读取 chat_request_stats 失败，暂用内存计数：%s",
                     message,
                 )
                 self._last_db_error = message
@@ -214,7 +214,7 @@ class LLMBudgetGuardPlugin(Star):
         guard.reconcile(snapshot.total, snapshot.sources, now)
         if initial and snapshot.total:
             self.logger.info(
-                "LLM预算守卫：已从数据库载入今日用量 %s tokens（%s 条）",
+                "预算控制：已从数据库载入今日用量 %s tokens（%s 条）",
                 f"{snapshot.total:,}",
                 snapshot.record_count,
             )
@@ -261,20 +261,20 @@ class LLMBudgetGuardPlugin(Star):
             text = await self._build_status_text()
         except Exception as exc:
             self.logger.exception("查看限制生成状态失败")
-            text = f"LLM 预算守卫状态读取失败：{type(exc).__name__}: {exc}"
+            text = f"预算控制状态读取失败：{type(exc).__name__}: {exc}"
         yield event.plain_result(text)
 
     async def _build_status_text(self) -> str:
         guard = self.guard
         if guard is None:
-            return "LLM 预算守卫尚未初始化"
+            return "预算控制尚未初始化"
         # Refresh against the ledger before rendering so the command never shows
         # a stale "normal" state while the database already crossed the limit.
         db_snapshot = await self._reconcile_db()
         now = guard.now()
         snap = guard.snapshot(now)
         cfg = guard.config
-        lines: list[str] = ["LLM 预算守卫"]
+        lines: list[str] = ["预算控制"]
 
         modes = snap["mode_labels"]
         lines.append("模式：" + ("、".join(modes) if modes else "未启用（只统计）"))
@@ -410,7 +410,7 @@ class LLMBudgetGuardPlugin(Star):
             loop = asyncio.get_running_loop()
         except RuntimeError:
             self.logger.warning(
-                "LLM预算守卫：报错熔断触发但当前没有运行中的事件循环，跳过通知"
+                "预算控制：报错熔断触发但当前没有运行中的事件循环，跳过通知"
             )
             return
         context_info = self._current_notify_context()
@@ -466,7 +466,7 @@ class LLMBudgetGuardPlugin(Star):
             code_text = trigger.reason
         prefix = "仍未恢复：" if trigger.trip_count > 1 else ""
         return (
-            "【LLM 预算守卫】"
+            "【预算控制】"
             + prefix
             + f"检测到模型调用报错 {code_text}。"
             + f"已自动停用 LLM {cfg.error_pause_minutes} 分钟，"
@@ -494,9 +494,9 @@ class LLMBudgetGuardPlugin(Star):
                 max_alternatives=guard.config.error_notify_max_bots,
             )
             if result.success:
-                self.logger.info("LLM预算守卫：报错熔断通知已发送")
+                self.logger.info("预算控制：报错熔断通知已发送")
         except Exception:
             self.logger.critical(
-                "【红色告警】LLM 预算守卫报错通知异常，请检查通知链路",
+                "【红色告警】预算控制报错通知异常，请检查通知链路",
                 exc_info=True,
             )

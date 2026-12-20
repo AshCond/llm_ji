@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .guard import BudgetGuard, ErrorTrigger, LLMBudgetBlocked, classify_error
 from .settings import normalize_source_key
 
-_logger = logging.getLogger("astrbot.plugin.astrbot_plugin_llm_budget_guard")
+_logger = logging.getLogger("astrbot.plugin.llm_ji")
 _CALL_STACK: ContextVar[tuple["CallTracker", ...]] = ContextVar(
     "llm_budget_guard_call_stack", default=()
 )

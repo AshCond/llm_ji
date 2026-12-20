@@ -26,13 +26,13 @@ from astrbot.core.provider.provider import Provider  # noqa: E402
 from astrbot.core.provider.register import provider_cls_map  # noqa: E402
 from astrbot.core.utils.plugin_scope import current_plugin_id  # noqa: E402
 
-from astrbot_plugin_llm_budget_guard.core.guard import (  # noqa: E402
+from llm_ji.core.guard import (  # noqa: E402
     BudgetGuard,
     LLMBudgetBlocked,
 )
-from astrbot_plugin_llm_budget_guard.core.notifier import AdminNotifier  # noqa: E402
-from astrbot_plugin_llm_budget_guard.core.provider_patch import ProviderPatcher  # noqa: E402
-from astrbot_plugin_llm_budget_guard.core.settings import GuardConfig  # noqa: E402
+from llm_ji.core.notifier import AdminNotifier  # noqa: E402
+from llm_ji.core.provider_patch import ProviderPatcher  # noqa: E402
+from llm_ji.core.settings import GuardConfig  # noqa: E402
 
 TZ = timezone.utc
 
@@ -389,7 +389,7 @@ class NotifierTests(unittest.IsolatedAsyncioTestCase):
 class MainTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from astrbot.api.star import StarTools
-        from astrbot_plugin_llm_budget_guard.main import LLMBudgetGuardPlugin
+        from llm_ji.main import LLMBudgetGuardPlugin
 
         self.tmp = tempfile.TemporaryDirectory()
         StarTools.data_root = self.tmp.name
@@ -415,7 +415,7 @@ class MainTests(unittest.IsolatedAsyncioTestCase):
         self.plugin = self.plugin_cls(self.context, self.config)
         await self.plugin.initialize()
         text = await self.plugin._build_status_text()
-        self.assertIn("LLM 预算守卫", text)
+        self.assertIn("预算控制", text)
         self.assertIn("模式：每日预算、报错熔断", text)
         self.assertIn("今日：0 / 1,000 tokens", text)
         self.assertIn("数据库不可用", text)
@@ -430,7 +430,7 @@ class MainTests(unittest.IsolatedAsyncioTestCase):
         agen = self.plugin.view_limits(event)
         result = await agen.__anext__()
         self.assertTrue(event.stopped)
-        self.assertIn("LLM 预算守卫", result["text"])
+        self.assertIn("预算控制", result["text"])
 
     async def test_llm_request_hook_blocks_with_message(self):
         self.plugin = self.plugin_cls(self.context, self.config)

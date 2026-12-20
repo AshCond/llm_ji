@@ -14,7 +14,7 @@ from typing import Any
 
 from astrbot.api.event import MessageChain
 
-_logger = logging.getLogger("astrbot.plugin.astrbot_plugin_llm_budget_guard")
+_logger = logging.getLogger("astrbot.plugin.llm_ji")
 
 
 @dataclass
@@ -155,7 +155,7 @@ class AdminNotifier:
         # id to an arbitrary adapter; log a red report instead.
         if not current_platform_name:
             report = (
-                "【红色告警】LLM 预算守卫通知失败：无法确定当前 bot 的适配器类型，"
+                "【红色告警】预算控制通知失败：无法确定当前 bot 的适配器类型，"
                 "为避免把管理员账号发到不匹配的平台，已停止跨 bot 切换。"
             )
             self.logger.critical(report)
@@ -210,7 +210,7 @@ class AdminNotifier:
         if not summary:
             summary.append("没有可用的发送目标（admins_id 为空且没有当前会话）")
         report = (
-            "【红色告警】LLM 预算守卫通知全部发送失败，"
+            "【红色告警】预算控制通知全部发送失败，"
             f"已将告警写入日志。尝试明细：{' | '.join(summary)}"
         )
         self.logger.critical(report)

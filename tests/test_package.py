@@ -63,20 +63,27 @@ class PackageTests(unittest.TestCase):
         )
 
     def test_metadata_and_docs_core(self):
-        self.assertIn("name: astrbot_plugin_llm_budget_guard", self.metadata_text)
-        self.assertIn("display_name: LLM 预算守卫", self.metadata_text)
-        self.assertIn("version: 1.0.0", self.metadata_text)
-        self.assertIn("astrbot_version: \">=4.30.5\"", self.metadata_text)
+        self.assertIn("name: llm_ji", self.metadata_text)
+        self.assertIn("display_name: 预算控制", self.metadata_text)
+        self.assertIn("version: 1.0.1", self.metadata_text)
+        self.assertIn("astrbot_version: \">=4.30.0\"", self.metadata_text)
         self.assertIn(
-            "repo: https://github.com/AshCond/astrbot_plugin_llm_budget_guard",
+            "repo: https://github.com/AshCond/llm_ji",
             self.metadata_text,
         )
         self.assertIn("为什么做这个插件", self.readme)
         self.assertIn("查看限制", self.readme)
         self.assertIn("报错熔断", self.readme)
         self.assertIn("临时停用", self.readme)
+        self.assertIn("## [1.0.1] - 2026-12-21", self.changelog)
         self.assertIn("## [1.0.0] - 2026-12-20", self.changelog)
         self.assertIn("Keep a Changelog", self.changelog)
+
+    def test_logo_present(self):
+        logo = ROOT / "logo.png"
+        self.assertTrue(logo.is_file())
+        self.assertGreater(logo.stat().st_size, 1000)
+        self.assertEqual(logo.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
     def test_no_burst_remnant_in_schema_and_metadata(self):
         combined = json.dumps(self.schema, ensure_ascii=False) + self.metadata_text

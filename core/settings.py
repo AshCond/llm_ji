@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-PLUGIN_NAME = "astrbot_plugin_llm_budget_guard"
+PLUGIN_NAME = "llm_ji"
 
 MODE_MANUAL_PAUSE = "manual_pause"
 MODE_RESOURCE_SAVING = "resource_saving"

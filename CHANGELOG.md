@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-21
+
+### 变更
+
+- 插件 ID 改为 `llm_ji`，显示名改为「预算控制」；插件目录、数据目录、配置文件名与 GitHub 仓库同步改名。
+- 新增插件 logo：根目录 `logo.png`。
+- 最低 AstrBot 版本从 `>=4.30.5` 降到 `>=4.30.0`。
+- 状态目录改为 `data/plugin_data/llm_ji/state.json`，配置文件名改为 `llm_ji_config.json`。
+
+### 升级说明
+
+- 从旧 ID `astrbot_plugin_llm_budget_guard` 升级时先卸载旧版，不要勾选删除数据；本机已迁移旧配置与状态。
+
 ## [1.0.0] - 2026-12-20
 
 ### 新增
