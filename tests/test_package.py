@@ -67,6 +67,10 @@ class PackageTests(unittest.TestCase):
         self.assertIn("display_name: LLM 预算守卫", self.metadata_text)
         self.assertIn("version: 1.0.0", self.metadata_text)
         self.assertIn("astrbot_version: \">=4.30.5\"", self.metadata_text)
+        self.assertIn(
+            "repo: https://github.com/AshCond/astrbot_plugin_llm_budget_guard",
+            self.metadata_text,
+        )
         self.assertIn("为什么做这个插件", self.readme)
         self.assertIn("查看限制", self.readme)
         self.assertIn("报错熔断", self.readme)
