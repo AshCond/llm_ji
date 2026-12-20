@@ -1,0 +1,218 @@
+{
+  "总开关与模式": {
+    "description": "总开关与模式",
+    "type": "object",
+    "foldable": true,
+    "collapsed": false,
+    "hint": "默认只开每日预算和报错熔断。资源节省、临时停用按需勾选。所有停用都会自动恢复或有上限，不会永久关闭。",
+    "items": {
+      "enabled": {
+        "description": "拦截总开关",
+        "type": "bool",
+        "default": true,
+        "obvious_hint": true,
+        "hint": "关闭后只统计不拦截，方便观察；不会停用插件本身。"
+      },
+      "modes": {
+        "description": "控制模式（可多选）",
+        "type": "list",
+        "items": {
+          "type": "string"
+        },
+        "options": [
+          "manual_pause",
+          "resource_saving",
+          "daily_budget",
+          "error_guard"
+        ],
+        "labels": [
+          "临时停用（手动）",
+          "资源节省",
+          "每日预算",
+          "报错熔断"
+        ],
+        "render_type": "checkbox",
+        "default": [
+          "daily_budget",
+          "error_guard"
+        ],
+        "obvious_hint": true,
+        "hint": "临时停用=手动按下的临时刹车，到点自动恢复；资源节省=分时段停用+消耗达到阈值后停几小时；每日预算=每日 token 上限，停到下一个重置点；报错熔断=模型报 400/402/403/429 等错误后自动停 30 分钟，到点再探测，仍报错继续停。"
+      }
+    }
+  },
+  "每日预算": {
+    "description": "每日预算",
+    "type": "object",
+    "foldable": true,
+    "collapsed": false,
+    "hint": "每日预算耗尽后停用到下一个重置点。token 口径与 AstrBot 内置统计一致：输入未缓存 + 输入缓存 + 输出。",
+    "items": {
+      "daily_token_limit": {
+        "description": "每日 token 上限",
+        "type": "int",
+        "default": 40000000,
+        "obvious_hint": true,
+        "hint": "默认 4000 万。当天已发生的用量会从 AstrBot 的 chat_request_stats 读取并计入，不会因安装插件而清零。"
+      },
+      "daily_reset_time": {
+        "description": "每日重置时间（HH:MM）",
+        "type": "string",
+        "default": "00:00",
+        "obvious_hint": true,
+        "hint": "每日预算用完后停用到下一个重置点，同时在这里清零每日计数。默认 00:00，可改成 06:00 等；格式必须是 24 小时制 HH:MM。"
+      },
+      "timezone": {
+        "description": "时区",
+        "type": "string",
+        "default": "auto",
+        "hint": "auto 跟随服务器本地时区；也可填 Asia/Shanghai 等 IANA 时区名。"
+      }
+    }
+  },
+  "资源节省": {
+    "description": "资源节省（分时段 + 阈值暂停）",
+    "type": "object",
+    "foldable": true,
+    "collapsed": true,
+    "hint": "分时段停用：每个设定时间段内暂停模型调用，到段尾自动恢复，支持多段和跨午夜。阈值暂停：当日用量达到每日预算的设定百分比后停用几小时，之后自动恢复；每周期只触发一次。",
+    "items": {
+      "saving_threshold_percent": {
+        "description": "触发阈值（占每日预算百分比）",
+        "type": "int",
+        "default": 80,
+        "obvious_hint": true,
+        "hint": "1-100。当日用量达到 daily_token_limit 的该百分比后暂停；与是否勾选每日预算无关，阈值按当前每日上限计算。"
+      },
+      "saving_pause_hours": {
+        "description": "达到阈值后停用小时数",
+        "type": "int",
+        "default": 6,
+        "obvious_hint": true,
+        "hint": "1-168 小时。到点自动恢复，每个周期只触发一次，避免恢复后立刻又暂停。"
+      },
+      "saving_time_segments": {
+        "description": "分时段停用（可多段）",
+        "type": "string",
+        "default": "",
+        "hint": "每段起止时间内暂停模型调用，到段尾自动恢复。多段用逗号分隔，如 23:00-07:00,12:00-13:30；支持跨午夜；留空关闭。"
+      }
+    }
+  },
+  "临时停用": {
+    "description": "临时停用（手动）",
+    "type": "object",
+    "foldable": true,
+    "collapsed": true,
+    "hint": "勾选「临时停用（手动）」模式后立即暂停所有模型调用 N 小时，到点自动恢复。它不按 token 触发，也不是永久关闭；到期后不会重复停用，取消再勾或改小时数可重新停用。",
+    "items": {
+      "manual_pause_hours": {
+        "description": "手动停用小时数",
+        "type": "int",
+        "default": 1,
+        "obvious_hint": true,
+        "hint": "1-168 小时。从保存配置、勾选生效的那一刻开始计时，到点自动恢复。"
+      }
+    }
+  },
+  "按来源限额（可选）": {
+    "description": "按来源限额（可选）",
+    "type": "object",
+    "foldable": true,
+    "collapsed": true,
+    "hint": "可选。只拦超过单独限额的来源，其他来源继续受全局预算限制。来源填 main（主程序）或插件名/完整 plugin_id。仅勾选每日预算时生效；留空表示不单独限制。",
+    "items": {
+      "source_limits": {
+        "description": "来源每日限额列表",
+        "type": "list",
+        "default": [],
+        "items": {
+          "type": "object",
+          "items": {
+            "source": {
+              "description": "来源",
+              "type": "string",
+              "hint": "main / 主程序，或插件名（如 astrbot_plugin_memory_companion），也可填完整 author/插件名。"
+            },
+            "daily_tokens": {
+              "description": "该来源每日 token 上限",
+              "type": "int",
+              "hint": "正整数；未列出的来源只受全局每日上限限制。"
+            }
+          }
+        },
+        "hint": "防止某个插件把全局额度吃光；只拦该来源的模型调用，其他来源继续。"
+      }
+    }
+  },
+  "报错熔断": {
+    "description": "报错熔断（额度/账号报错自动停用）",
+    "type": "object",
+    "foldable": true,
+    "collapsed": true,
+    "hint": "检测到模型以额度不足、限流、权限或账户错误失败时自动停用一段时间；到点放行下一次真实调用探测，仍报错继续停用，调用成功才解除。适合充钱后自动恢复，不用手改配置。",
+    "items": {
+      "error_pause_minutes": {
+        "description": "报错后每次停用分钟数",
+        "type": "int",
+        "default": 30,
+        "obvious_hint": true,
+        "hint": "默认 30 分钟，1-10080（最长 7 天）。到点后放行下一次调用探测；仍报错会再停同样的时长，直到调用成功。"
+      },
+      "error_codes": {
+        "description": "触发熔断的 HTTP 状态码",
+        "type": "list",
+        "items": {
+          "type": "int"
+        },
+        "default": [
+          400,
+          402,
+          403,
+          429
+        ],
+        "hint": "默认 400/402/403/429。清空后不触发；只填你希望触发熔断的状态码。"
+      },
+      "error_notify": {
+        "description": "报错时提醒用户/管理员",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后先提醒当前会话；当前 bot 发不出会换同类型 bot，最多切换 error_notify_max_bots 次发送给 AstrBot 预设管理员；全部失败写红色日志。"
+      },
+      "error_notify_max_bots": {
+        "description": "通知失败时最多切换几个 bot",
+        "type": "int",
+        "default": 3,
+        "hint": "0-10。当前 bot 发送失败后，最多再尝试几个同类型运行中的 bot 给 admins_id 发私聊；0 表示不切换。"
+      }
+    }
+  },
+  "提示与冷却": {
+    "description": "被拦截时的提示与冷却",
+    "type": "object",
+    "foldable": true,
+    "collapsed": true,
+    "hint": "只影响模型被拦截时给当前会话的文字提示；指令照常响应。",
+    "items": {
+      "block_reply_enabled": {
+        "description": "被拦截时回复提示",
+        "type": "bool",
+        "default": true,
+        "obvious_hint": true,
+        "hint": "关闭后静默拦截，不向当前会话回提示。"
+      },
+      "block_reply": {
+        "description": "提示模板",
+        "type": "string",
+        "default": "LLM 调用已被限制：{reason}。{resume}",
+        "hint": "可用占位符：{reason} 原因、{resume} 恢复时间、{used} 今日已用、{limit} 每日上限、{remaining} 今日剩余。"
+      },
+      "block_reply_cooldown_seconds": {
+        "description": "同一会话提示冷却（秒）",
+        "type": "int",
+        "default": 60,
+        "hint": "0-86400。避免群里连续刷屏；0 表示每次被拦都提示。"
+      }
+    }
+  }
+}
