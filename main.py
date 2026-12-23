@@ -23,7 +23,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .core.database import UsageSnapshot, fetch_period_usage
-from .core.guard import BudgetGuard
+from .core.guard import BudgetGuard, _parse_dt
 from .core.provider_patch import ProviderPatcher
 from .core.settings import (
     MODE_DAILY_BUDGET,
@@ -34,7 +34,7 @@ from .core.settings import (
     GuardConfig,
 )
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 def _plugin_data_dir() -> Path:
@@ -211,7 +211,9 @@ class LLMBudgetGuardPlugin(Star):
             if guard is None:
                 return
             now = guard.now()
-            blocks = guard.check_blocks("main", now)
+            blocks = guard.check_blocks(
+                "main", now, include_error_guard=False
+            )
             if not blocks:
                 return
             guard.mark_blocked(blocks[0], now)
@@ -246,6 +248,10 @@ class LLMBudgetGuardPlugin(Star):
 
         modes = snap["mode_labels"]
         lines.append("模式：" + ("、".join(modes) if modes else "未启用（只统计）"))
+        lines.append(
+            "拦截范围：主对话/主 Agent"
+            + (" + 其它插件" if cfg.block_plugin_calls else "（其它插件调用放行）")
+        )
         if not cfg.enabled:
             lines.append("拦截：已关闭（只统计，不拦截）")
 
@@ -290,13 +296,22 @@ class LLMBudgetGuardPlugin(Star):
                     f"  阈值暂停至：{guard.format_local(saving_until)}"
                 )
         if MODE_ERROR_GUARD in cfg.modes:
-            error_until = snap.get("error_pause_until")
-            if error_until is not None and now < error_until:
-                code = snap.get("error_last_code")
-                lines.append(
-                    f"报错熔断：停用至 {guard.format_local(error_until)}"
-                    f"（第 {snap.get('error_trip_count', 0)} 次，错误码 {code}）"
-                )
+            providers = snap.get("error_providers") or {}
+            parts: list[str] = []
+            for key, item in list(providers.items())[:4]:
+                if not isinstance(item, dict):
+                    continue
+                until = _parse_dt(item.get("until"))
+                if until is not None and now < until:
+                    parts.append(
+                        f"{key} 停用至 {guard.format_local(until)}"
+                        f"（错误码 {item.get('code')}）"
+                    )
+                elif item.get("tripped"):
+                    parts.append(f"{key} 到期待探测")
+            if parts:
+                suffix = "…" if len(providers) > 4 else ""
+                lines.append("报错熔断：" + "；".join(parts) + suffix)
             elif snap.get("error_tripped"):
                 lines.append(
                     "报错熔断：已到期待探测（下一次调用成功即解除，仍报错会再次停用）"

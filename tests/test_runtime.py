@@ -191,6 +191,19 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.calls, 0)
         self.assertEqual(self.guard.snapshot()["blocked_count"], 1)
 
+    async def test_plugin_call_allowed_by_default_even_when_main_blocked(self):
+        self.guard.record_usage(
+            1000, created_at=self.clock.value, now=self.clock.value
+        )
+        token = current_plugin_id.set("author/astrbot_plugin_test")
+        try:
+            provider = FakeProvider()
+            response = await provider.text_chat()
+            self.assertEqual(response.completion_text, "ok")
+            self.assertEqual(provider.calls, 1)
+        finally:
+            current_plugin_id.reset(token)
+
     async def test_blocked_call_is_not_caught_by_exception_handler(self):
         self.guard.record_usage(
             1000, created_at=self.clock.value, now=self.clock.value
@@ -248,10 +261,21 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LLMBudgetBlocked):
             await provider.text_chat()
         self.assertTrue(self.guard.snapshot()["error_tripped"])
-        with self.assertRaises(LLMBudgetBlocked):
-            await FakeProvider().text_chat()
+        # Another provider is not paused by ErrorProvider's 402.
+        response = await FakeProvider().text_chat()
+        self.assertEqual(response.completion_text, "ok")
         self.clock.advance(minutes=30)
-        await FakeProvider().text_chat()
+        self.assertEqual(
+            self.guard.check_blocks(
+                "main", self.clock.value, provider_key="ErrorProvider"
+            ),
+            [],
+        )
+        self.assertTrue(
+            self.guard.on_provider_success(
+                self.clock.value, provider_key="ErrorProvider"
+            )
+        )
         self.assertFalse(self.guard.snapshot()["error_tripped"])
 
     async def test_usage_writer_records_without_wrapper(self):
@@ -345,6 +369,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             patcher2.uninstall()
 
     async def test_source_limit_uses_current_plugin_context(self):
+        self.guard.config.block_plugin_calls = True
         self.guard.config.source_limits = (
             type("L", (), {"source": "astrbot_plugin_test", "daily_tokens": 12})(),
         )

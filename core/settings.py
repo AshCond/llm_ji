@@ -54,6 +54,7 @@ class GuardConfig:
     """Validated configuration used by the guard runtime."""
 
     enabled: bool = True
+    block_plugin_calls: bool = False
     modes: tuple[str, ...] = DEFAULT_MODES
     daily_token_limit: int = 40_000_000
     daily_reset_time: str = "00:00"
@@ -89,6 +90,12 @@ class GuardConfig:
             True,
             warnings,
             "enabled",
+        )
+        config.block_plugin_calls = _as_bool(
+            _pick(raw_map, GROUP_SWITCHES, "block_plugin_calls", False),
+            False,
+            warnings,
+            "block_plugin_calls",
         )
         config.modes = _parse_modes(
             _pick(raw_map, GROUP_SWITCHES, "modes", list(DEFAULT_MODES)),

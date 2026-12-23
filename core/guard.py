@@ -318,6 +318,7 @@ class BudgetGuard:
             "error_last_code": None,
             "error_last_message": "",
             "error_trip_count": 0,
+            "error_providers": {},
             "blocked_count": 0,
             "last_block_code": None,
             "last_block_reason": "",
@@ -456,6 +457,7 @@ class BudgetGuard:
                     self.state["error_tripped"] = False
                     self.state["error_last_code"] = None
                     self.state["error_last_message"] = ""
+                    self.state["error_providers"] = {}
                     self._mark_dirty()
             elif error_until is not None and error_until <= moment:
                 self.state["error_pause_until"] = None
@@ -564,11 +566,24 @@ class BudgetGuard:
 
     # --------------------------------------------------------------- blocking
     def _active_blocks_locked(
-        self, moment: datetime, source_key: Any, include_source_limit: bool = True
+        self,
+        moment: datetime,
+        source_key: Any,
+        include_source_limit: bool = True,
+        provider_key: str | None = None,
+        include_error_guard: bool = True,
     ) -> list[BlockReason]:
         blocks: list[BlockReason] = []
         period = self.period_for(moment)
         if not self.config.enabled:
+            return blocks
+        # Default: only the main conversation/agent is gated. Other plugins'
+        # LLM calls are allowed unless the user explicitly opts in; blocking
+        # them breaks proactive plugins and makes them fall back to templates.
+        if (
+            source_key not in ("main", "__status__")
+            and not self.config.block_plugin_calls
+        ):
             return blocks
 
         if MODE_MANUAL_PAUSE in self.config.modes:
@@ -576,19 +591,49 @@ class BudgetGuard:
             if until is not None and moment < until:
                 blocks.append(BlockReason("manual_pause", "临时停用（手动）", until))
 
-        if MODE_ERROR_GUARD in self.config.modes:
-            until = _parse_dt(self.state.get("error_pause_until"))
-            if self.state.get("error_tripped") and until is not None and moment < until:
-                code = self.state.get("error_last_code")
-                label = f"模型报错熔断（{code}）" if code is not None else "模型报错熔断"
-                blocks.append(
-                    BlockReason(
-                        "error_guard",
-                        label,
-                        until,
-                        str(self.state.get("error_last_message") or "")[:200],
-                    )
+        if include_error_guard and MODE_ERROR_GUARD in self.config.modes:
+            if provider_key:
+                entry = (self.state.get("error_providers") or {}).get(
+                    str(provider_key)
                 )
+                if isinstance(entry, dict):
+                    until = _parse_dt(entry.get("until"))
+                    if entry.get("tripped") and until is not None and moment < until:
+                        code = entry.get("code")
+                        label = (
+                            f"模型报错熔断（{code}）"
+                            if code is not None
+                            else "模型报错熔断"
+                        )
+                        blocks.append(
+                            BlockReason(
+                                "error_guard",
+                                label,
+                                until,
+                                str(entry.get("message") or "")[:200],
+                            )
+                        )
+            else:
+                until = _parse_dt(self.state.get("error_pause_until"))
+                if (
+                    self.state.get("error_tripped")
+                    and until is not None
+                    and moment < until
+                ):
+                    code = self.state.get("error_last_code")
+                    label = (
+                        f"模型报错熔断（{code}）"
+                        if code is not None
+                        else "模型报错熔断"
+                    )
+                    blocks.append(
+                        BlockReason(
+                            "error_guard",
+                            label,
+                            until,
+                            str(self.state.get("error_last_message") or "")[:200],
+                        )
+                    )
 
         if MODE_DAILY_BUDGET in self.config.modes:
             if int(self.state.get("daily_used") or 0) >= self.config.daily_token_limit:
@@ -630,13 +675,29 @@ class BudgetGuard:
                 )
         return blocks
 
+    def blocks_source(self, source_key: Any) -> bool:
+        """Whether calls from this source may be blocked."""
+        return (
+            normalize_source_key(source_key) == "main"
+            or self.config.block_plugin_calls
+        )
+
     def check_blocks(
-        self, source_key: Any = "main", now: datetime | None = None
+        self,
+        source_key: Any = "main",
+        now: datetime | None = None,
+        provider_key: str | None = None,
+        include_error_guard: bool = True,
     ) -> list[BlockReason]:
         with self._lock:
             moment = self._localize(now or self.now())
             self.ensure_mode_state(moment)
-            return self._active_blocks_locked(moment, source_key)
+            return self._active_blocks_locked(
+                moment,
+                source_key,
+                provider_key=provider_key,
+                include_error_guard=include_error_guard,
+            )
 
     def status_blocks(self, now: datetime | None = None) -> list[BlockReason]:
         with self._lock:
@@ -672,8 +733,13 @@ class BudgetGuard:
             self.state["last_block_at"] = _iso(moment)
             self._mark_dirty()
 
-    def before_call(self, source_key: Any = "main", now: datetime | None = None) -> None:
-        blocks = self.check_blocks(source_key, now)
+    def before_call(
+        self,
+        source_key: Any = "main",
+        now: datetime | None = None,
+        provider_key: str | None = None,
+    ) -> None:
+        blocks = self.check_blocks(source_key, now, provider_key=provider_key)
         if not blocks:
             return None
         moment = self._localize(now or self.now())
@@ -692,7 +758,10 @@ class BudgetGuard:
 
     # ---------------------------------------------------------- error breaker
     def on_provider_error(
-        self, exc: BaseException | str, now: datetime | None = None
+        self,
+        exc: BaseException | str,
+        now: datetime | None = None,
+        provider_key: str | None = None,
     ) -> ErrorTrigger | None:
         if isinstance(exc, LLMBudgetBlocked):
             return None
@@ -702,19 +771,34 @@ class BudgetGuard:
         if not info.matched:
             return None
         moment = self._localize(now or self.now())
+        key = str(provider_key or "__global__")
         with self._lock:
             self.ensure_period(moment)
-            # A concurrent failure while the breaker is already open must not
-            # extend the pause or send another notification. Only a probe after
-            # the pause expires may re-trip it.
-            existing_until = _parse_dt(self.state.get("error_pause_until"))
+            providers = self.state.get("error_providers")
+            if not isinstance(providers, dict):
+                providers = {}
+                self.state["error_providers"] = providers
+            entry = providers.get(key)
+            if not isinstance(entry, dict):
+                entry = {}
+            existing_until = _parse_dt(entry.get("until"))
             if (
-                self.state.get("error_tripped")
+                entry.get("tripped")
                 and existing_until is not None
                 and moment < existing_until
             ):
                 return None
             until = moment + timedelta(minutes=self.config.error_pause_minutes)
+            trip_count = int(entry.get("trip_count") or 0) + 1
+            providers[key] = {
+                "tripped": True,
+                "until": _iso(until),
+                "code": info.code,
+                "message": info.message[:300],
+                "trip_count": trip_count,
+            }
+            self.state["error_providers"] = providers
+            # Keep the legacy fields for status display and old state files.
             self.state["error_tripped"] = True
             self.state["error_pause_until"] = _iso(until)
             self.state["error_last_code"] = info.code
@@ -727,11 +811,12 @@ class BudgetGuard:
                 code=info.code,
                 reason=info.reason,
                 pause_until=until,
-                trip_count=int(self.state["error_trip_count"]),
+                trip_count=trip_count,
                 matched_text=info.message[:300],
             )
         self.logger.warning(
-            "模型调用报错触发报错熔断：code=%s reason=%s 暂停 %s 分钟（第 %s 次）",
+            "模型调用报错触发报错熔断：provider=%s code=%s reason=%s 暂停 %s 分钟（第 %s 次）",
+            key,
             trigger.code,
             trigger.reason,
             self.config.error_pause_minutes,
@@ -739,21 +824,46 @@ class BudgetGuard:
         )
         return trigger
 
-    def on_provider_success(self, now: datetime | None = None) -> bool:
+    def on_provider_success(
+        self, now: datetime | None = None, provider_key: str | None = None
+    ) -> bool:
         with self._lock:
-            if not (
-                self.state.get("error_tripped")
-                or self.state.get("error_pause_until")
-                or self.state.get("error_last_code") is not None
-            ):
-                return False
-            self.state["error_pause_until"] = None
-            self.state["error_tripped"] = False
-            self.state["error_last_code"] = None
-            self.state["error_last_message"] = ""
-            self._mark_dirty()
-            self.logger.info("模型调用已恢复正常，报错熔断解除")
-            return True
+            providers = self.state.get("error_providers")
+            if not isinstance(providers, dict):
+                providers = {}
+            key = str(provider_key) if provider_key else None
+            cleared = False
+            if key is not None:
+                if key in providers:
+                    providers.pop(key, None)
+                    cleared = True
+            else:
+                if providers:
+                    providers.clear()
+                    cleared = True
+                cleared = cleared or bool(
+                    self.state.get("error_tripped")
+                    or self.state.get("error_pause_until")
+                    or self.state.get("error_last_code") is not None
+                )
+            self.state["error_providers"] = providers
+            if not providers:
+                self.state["error_pause_until"] = None
+                self.state["error_tripped"] = False
+                self.state["error_last_code"] = None
+                self.state["error_last_message"] = ""
+            elif cleared:
+                first = next(
+                    (v for v in providers.values() if isinstance(v, dict)), {}
+                )
+                self.state["error_tripped"] = bool(first.get("tripped"))
+                self.state["error_pause_until"] = first.get("until")
+                self.state["error_last_code"] = first.get("code")
+                self.state["error_last_message"] = str(first.get("message") or "")
+            if cleared:
+                self._mark_dirty()
+                self.logger.info("模型调用已恢复正常，报错熔断解除")
+            return cleared
 
     # ---------------------------------------------------------------- status
     def snapshot(self, now: datetime | None = None) -> dict[str, Any]:
@@ -785,6 +895,7 @@ class BudgetGuard:
                 "error_pause_until": _parse_dt(self.state.get("error_pause_until")),
                 "error_last_code": self.state.get("error_last_code"),
                 "error_trip_count": int(self.state.get("error_trip_count") or 0),
+                "error_providers": dict(self.state.get("error_providers") or {}),
                 "last_block_code": self.state.get("last_block_code"),
                 "last_block_reason": self.state.get("last_block_reason"),
                 "last_block_at": _parse_dt(self.state.get("last_block_at")),

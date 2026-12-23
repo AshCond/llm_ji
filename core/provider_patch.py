@@ -326,10 +326,34 @@ class ProviderPatcher:
     def _source_key(self, provider: Any) -> str:
         return current_plugin_source()
 
+    @staticmethod
+    def _provider_key(provider: Any) -> str:
+        """Stable provider identity for per-provider error breakers."""
+        try:
+            meta = getattr(provider, "meta", None)
+            if callable(meta):
+                meta = meta()
+            pid = getattr(meta, "id", None)
+            if not pid:
+                cfg = getattr(provider, "provider_config", None)
+                if isinstance(cfg, dict):
+                    pid = cfg.get("id")
+            if not pid:
+                pid = getattr(provider, "provider_id", None) or getattr(
+                    provider, "id", None
+                )
+            if not pid:
+                pid = type(provider).__name__
+            return str(pid)
+        except Exception:
+            return type(provider).__name__
+
     def _guard_before(self, provider: Any) -> str:
         source_key = self._source_key(provider)
         try:
-            self.guard.before_call(source_key)
+            self.guard.before_call(
+                source_key, provider_key=self._provider_key(provider)
+            )
         except LLMBudgetBlocked:
             raise
         except Exception:
@@ -337,7 +361,9 @@ class ProviderPatcher:
         return source_key
 
     def _raise_if_blocked(self, provider: Any) -> None:
-        blocks = self.guard.check_blocks(self._source_key(provider))
+        blocks = self.guard.check_blocks(
+            self._source_key(provider), provider_key=self._provider_key(provider)
+        )
         if blocks:
             raise LLMBudgetBlocked(
                 blocks[0], f"预算控制：已拦截模型调用（{blocks[0].reason}）"
@@ -360,19 +386,23 @@ class ProviderPatcher:
 
     def _handle_error(self, exc: BaseException, provider: Any) -> ErrorTrigger | None:
         try:
-            return self.guard.on_provider_error(exc)
+            return self.guard.on_provider_error(
+                exc, provider_key=self._provider_key(provider)
+            )
         except Exception:
             self.logger.exception("报错熔断处理异常")
             return None
 
-    def _handle_error_text(self, text: str) -> ErrorTrigger | None:
+    def _handle_error_text(self, text: str, provider: Any) -> ErrorTrigger | None:
         try:
             if not text or not self.guard.config.error_codes:
                 return None
             info = classify_error(text, self.guard.config.error_codes)
             if not info.matched:
                 return None
-            return self.guard.on_provider_error(text)
+            return self.guard.on_provider_error(
+                text, provider_key=self._provider_key(provider)
+            )
         except Exception:
             self.logger.exception("报错熔断文本处理异常")
             return None
@@ -405,12 +435,14 @@ class ProviderPatcher:
             role = getattr(response, "role", None) if response is not None else None
             if role == "err":
                 text = getattr(response, "completion_text", "") or str(response)
-                trigger = self._handle_error_text(str(text))
-                if trigger is not None:
+                trigger = self._handle_error_text(str(text), provider)
+                if trigger is not None and self.guard.blocks_source(
+                    tracker.source_key
+                ):
                     raise self._blocked_from_trigger(trigger)
                 return
             self._record_fallback(response, tracker, fallback_usage)
-            self.guard.on_provider_success()
+            self.guard.on_provider_success(provider_key=self._provider_key(provider))
         except LLMBudgetBlocked:
             raise
         except Exception:
@@ -431,7 +463,7 @@ class ProviderPatcher:
             if not isinstance(exc, Exception):
                 raise
             trigger = self._handle_error(exc, provider)
-            if trigger is not None:
+            if trigger is not None and self.guard.blocks_source(source_key):
                 raise self._blocked_from_trigger(trigger) from exc
             self._raise_if_blocked(provider)
             raise
@@ -465,7 +497,7 @@ class ProviderPatcher:
             if not isinstance(exc, Exception):
                 raise
             trigger = self._handle_error(exc, provider)
-            if trigger is not None:
+            if trigger is not None and self.guard.blocks_source(source_key):
                 raise self._blocked_from_trigger(trigger) from exc
             self._raise_if_blocked(provider)
             raise

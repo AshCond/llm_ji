@@ -4,7 +4,7 @@
     "type": "object",
     "foldable": true,
     "collapsed": false,
-    "hint": "默认只开每日预算和报错熔断。资源节省、临时停用按需勾选。拦截时静默停止模型调用，不发送提示或通知；所有停用都会自动恢复或有上限。",
+    "hint": "默认只开每日预算和报错熔断，且只拦主对话/主 Agent；其它插件的 LLM 调用默认放行，避免主动消息等插件被拦后回退或空调用。拦截时静默停止模型调用，不发送提示或通知；所有停用都会自动恢复或有上限。",
     "items": {
       "enabled": {
         "description": "拦截总开关",
@@ -12,6 +12,13 @@
         "default": true,
         "obvious_hint": true,
         "hint": "关闭后只统计不拦截，方便观察；不会停用插件本身。"
+      },
+      "block_plugin_calls": {
+        "description": "同时拦截其它插件的 LLM 调用",
+        "type": "bool",
+        "default": false,
+        "obvious_hint": true,
+        "hint": "默认关闭：只拦主对话/主 Agent，主动消息、早晚安、生活模拟等插件照常调用 LLM。打开后这些插件的模型调用也会被拦，可能导致它们拿不到内容、回退模板或重试，按需开启。"
       },
       "modes": {
         "description": "控制模式（可多选）",

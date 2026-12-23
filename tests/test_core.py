@@ -258,6 +258,7 @@ class GuardTests(unittest.TestCase):
     def test_source_limits_only_block_matching_source(self):
         guard = self.make_guard(
             daily_token_limit=10_000,
+            block_plugin_calls=True,
             source_limits=(
                 SourceLimit("astrbot_plugin_x", 100),
                 SourceLimit("main", 500),
@@ -274,6 +275,32 @@ class GuardTests(unittest.TestCase):
         self.clock.advance(days=1)
         self.assertEqual(guard.check_blocks("main", self.clock.value), [])
         self.assertEqual(guard.check_blocks("astrbot_plugin_x", self.clock.value), [])
+
+    def test_plugin_calls_allowed_by_default(self):
+        guard = self.make_guard(daily_token_limit=10, modes=("daily_budget",))
+        now = self.clock.value
+        guard.record_usage(10, source_key="main", created_at=now, now=now)
+        self.assertEqual(guard.check_blocks("main", now)[0].code, "daily_budget")
+        self.assertEqual(guard.check_blocks("astrbot_plugin_x", now), [])
+
+    def test_error_guard_isolated_per_provider(self):
+        guard = self.make_guard(modes=("error_guard",), error_pause_minutes=30)
+        now = self.clock.value
+        trigger = guard.on_provider_error(
+            FakeError(402, "insufficient quota"), now, provider_key="provider-a"
+        )
+        self.assertIsNotNone(trigger)
+        self.assertEqual(
+            guard.check_blocks("main", now, provider_key="provider-a")[0].code,
+            "error_guard",
+        )
+        self.assertEqual(
+            guard.check_blocks("main", now, provider_key="provider-b"), []
+        )
+        self.assertTrue(guard.on_provider_success(now, provider_key="provider-a"))
+        self.assertEqual(
+            guard.check_blocks("main", now, provider_key="provider-a"), []
+        )
 
     def test_error_guard_half_open_retriggers_until_success(self):
         guard = self.make_guard(modes=("error_guard",), error_pause_minutes=30)
