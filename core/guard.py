@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from .settings import (
-    DEFAULT_BLOCK_REPLY,
     MODE_DAILY_BUDGET,
     MODE_ERROR_GUARD,
     MODE_MANUAL_PAUSE,
@@ -30,8 +29,13 @@ _PLUGIN_LOGGER_NAME = "astrbot.plugin.llm_ji"
 _logger = logging.getLogger(_PLUGIN_LOGGER_NAME)
 
 
-class LLMBudgetBlocked(Exception):
-    """Raised before a provider request when the guard is in a blocking state."""
+class LLMBudgetBlocked(BaseException):
+    """Raised when the guard blocks a model call.
+
+    It deliberately inherits BaseException rather than Exception: third-party
+    plugins commonly catch Exception and send a fallback message. A blocked
+    model call must abort that task before any fallback can be sent.
+    """
 
     def __init__(self, block: "BlockReason", message: str) -> None:
         super().__init__(message)
@@ -674,8 +678,10 @@ class BudgetGuard:
             return None
         moment = self._localize(now or self.now())
         self.mark_blocked(blocks[0], moment)
-        message = self.render_block_message(blocks[0], moment)
-        raise LLMBudgetBlocked(blocks[0], message)
+        # Internal diagnostic only; never send this text to a user.
+        raise LLMBudgetBlocked(
+            blocks[0], f"预算控制：已拦截模型调用（{blocks[0].reason}）"
+        )
 
     # --------------------------------------------------------------- messages
     def format_local(self, value: datetime | None) -> str:
@@ -683,54 +689,6 @@ class BudgetGuard:
             return "手动处理"
         local = self._localize(value)
         return local.strftime("%Y-%m-%d %H:%M")
-
-    def render_block_message(
-        self, block: BlockReason, now: datetime | None = None
-    ) -> str:
-        moment = self._localize(now or self.now())
-        used = int(self.state.get("daily_used") or 0)
-        limit = self.config.daily_token_limit
-        remaining = max(0, limit - used)
-        resume = self.format_local(block.resume_at)
-        template = self.config.block_reply or DEFAULT_BLOCK_REPLY
-        values = {
-            "{reason}": block.reason,
-            "{resume}": resume,
-            "{used}": f"{used:,}",
-            "{limit}": f"{limit:,}",
-            "{remaining}": f"{remaining:,}",
-        }
-        text = template
-        for placeholder, value in values.items():
-            text = text.replace(placeholder, value)
-        return text
-
-    def should_notify(
-        self, session_key: str, now: datetime | None = None, cooldown_seconds: int = 60
-    ) -> bool:
-        if cooldown_seconds <= 0:
-            return True
-        moment = self._localize(now or self.now())
-        key = str(session_key or "_")
-        with self._lock:
-            last_map = self.state.setdefault("last_notify", {})
-            last = _parse_dt(last_map.get(key))
-            if last is not None and (moment - last).total_seconds() < cooldown_seconds:
-                return False
-            last_map[key] = _iso(moment)
-            if len(last_map) > 500:
-                cutoff = moment - timedelta(days=1)
-                last_map = {
-                    k: v
-                    for k, v in last_map.items()
-                    if (_parse_dt(v) or cutoff) >= cutoff
-                }
-                # keep the map bounded even if every entry is recent
-                if len(last_map) > 500:
-                    last_map = dict(list(last_map.items())[-500:])
-                self.state["last_notify"] = last_map
-            self._mark_dirty()
-            return True
 
     # ---------------------------------------------------------- error breaker
     def on_provider_error(

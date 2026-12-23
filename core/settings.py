@@ -39,9 +39,6 @@ GROUP_SAVING = "资源节省"
 GROUP_MANUAL = "临时停用"
 GROUP_SOURCES = "按来源限额（可选）"
 GROUP_ERRORS = "报错熔断"
-GROUP_REPLY = "提示与冷却"
-
-DEFAULT_BLOCK_REPLY = "LLM 调用已被限制：{reason}。{resume}"
 
 
 @dataclass(frozen=True)
@@ -69,11 +66,6 @@ class GuardConfig:
     source_limits: tuple[SourceLimit, ...] = ()
     error_pause_minutes: int = 30
     error_codes: tuple[int, ...] = (400, 402, 403, 429)
-    error_notify: bool = True
-    error_notify_max_bots: int = 3
-    block_reply_enabled: bool = True
-    block_reply: str = DEFAULT_BLOCK_REPLY
-    block_reply_cooldown_seconds: int = 60
     timezone_obj: ZoneInfo | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -180,37 +172,6 @@ class GuardConfig:
         config.error_codes = _parse_error_codes(
             _pick(raw_map, GROUP_ERRORS, "error_codes", [400, 402, 403, 429]),
             warnings,
-        )
-        config.error_notify = _as_bool(
-            _pick(raw_map, GROUP_ERRORS, "error_notify", True),
-            True,
-            warnings,
-            "error_notify",
-        )
-        config.error_notify_max_bots = _as_int(
-            _pick(raw_map, GROUP_ERRORS, "error_notify_max_bots", 3),
-            3,
-            minimum=0,
-            maximum=10,
-            warnings=warnings,
-            name="error_notify_max_bots",
-        )
-
-        config.block_reply_enabled = _as_bool(
-            _pick(raw_map, GROUP_REPLY, "block_reply_enabled", True),
-            True,
-            warnings,
-            "block_reply_enabled",
-        )
-        reply = _pick(raw_map, GROUP_REPLY, "block_reply", DEFAULT_BLOCK_REPLY)
-        config.block_reply = str(reply) if reply is not None else ""
-        config.block_reply_cooldown_seconds = _as_int(
-            _pick(raw_map, GROUP_REPLY, "block_reply_cooldown_seconds", 60),
-            60,
-            minimum=0,
-            maximum=86400,
-            warnings=warnings,
-            name="block_reply_cooldown_seconds",
         )
         return config
 

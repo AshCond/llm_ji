@@ -24,7 +24,6 @@ class PackageTests(unittest.TestCase):
             "临时停用",
             "按来源限额（可选）",
             "报错熔断",
-            "提示与冷却",
         ]
         self.assertEqual(list(self.schema.keys()), expected_groups)
         for group in self.schema.values():
@@ -65,7 +64,7 @@ class PackageTests(unittest.TestCase):
     def test_metadata_and_docs_core(self):
         self.assertIn("name: llm_ji", self.metadata_text)
         self.assertIn("display_name: 预算控制", self.metadata_text)
-        self.assertIn("version: 1.0.1", self.metadata_text)
+        self.assertIn("version: 1.1.0", self.metadata_text)
         self.assertIn("astrbot_version: \">=4.30.0\"", self.metadata_text)
         self.assertIn(
             "repo: https://github.com/AshCond/llm_ji",
@@ -76,6 +75,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn("报错熔断", self.readme)
         self.assertIn("临时停用", self.readme)
         self.assertIn("## [1.0.1] - 2026-12-21", self.changelog)
+        self.assertIn("## [1.1.0] - 2026-12-23", self.changelog)
         self.assertIn("## [1.0.0] - 2026-12-20", self.changelog)
         self.assertIn("Keep a Changelog", self.changelog)
 
@@ -89,6 +89,12 @@ class PackageTests(unittest.TestCase):
         combined = json.dumps(self.schema, ensure_ascii=False) + self.metadata_text
         self.assertNotIn("burst", combined.lower())
         self.assertNotIn("短时爆发", combined)
+
+    def test_no_automatic_message_options(self):
+        combined = json.dumps(self.schema, ensure_ascii=False)
+        for removed in ("提示与冷却", "block_reply", "error_notify"):
+            self.assertNotIn(removed, combined)
+        self.assertNotIn("通知", self.metadata_text)
 
 
 if __name__ == "__main__":

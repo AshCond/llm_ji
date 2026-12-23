@@ -1,4 +1,4 @@
-"""Provider-patch, notifier and plugin-entry tests."""
+"""Provider-patch and plugin-entry tests."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
@@ -30,7 +29,6 @@ from llm_ji.core.guard import (  # noqa: E402
     BudgetGuard,
     LLMBudgetBlocked,
 )
-from llm_ji.core.notifier import AdminNotifier  # noqa: E402
 from llm_ji.core.provider_patch import ProviderPatcher  # noqa: E402
 from llm_ji.core.settings import GuardConfig  # noqa: E402
 
@@ -145,10 +143,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             Path(self.tmp.name) / "state.json",
             now_fn=self.clock,
         )
-        self.triggers = []
-        self.patcher = ProviderPatcher(
-            self.guard, on_error_trigger=self.triggers.append
-        )
+        self.patcher = ProviderPatcher(self.guard)
         provider_cls_map["fake"] = SimpleNamespace(cls_type=FakeProvider)
         provider_cls_map["recording"] = SimpleNamespace(cls_type=RecordingProvider)
         provider_cls_map["error"] = SimpleNamespace(cls_type=ErrorProvider)
@@ -196,12 +191,63 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.calls, 0)
         self.assertEqual(self.guard.snapshot()["blocked_count"], 1)
 
+    async def test_blocked_call_is_not_caught_by_exception_handler(self):
+        self.guard.record_usage(
+            1000, created_at=self.clock.value, now=self.clock.value
+        )
+        fallback_sent = False
+        try:
+            try:
+                await FakeProvider().text_chat()
+            except Exception:
+                fallback_sent = True
+        except LLMBudgetBlocked:
+            pass
+        self.assertFalse(fallback_sent)
+
+    async def test_disable_bypasses_foreign_wrapper_on_top(self):
+        wrapper = FakeProvider.text_chat
+
+        async def foreign(provider_self, *args, **kwargs):
+            return await wrapper(provider_self, *args, **kwargs)
+
+        FakeProvider.text_chat = foreign
+        self.patcher.uninstall()
+        provider = FakeProvider()
+        response = await provider.text_chat()
+        self.assertEqual(response.completion_text, "ok")
+        self.assertEqual(provider.calls, 1)
+
+    async def test_new_install_deactivates_hidden_old_wrapper(self):
+        wrapper = FakeProvider.text_chat
+
+        async def foreign(provider_self, *args, **kwargs):
+            return await wrapper(provider_self, *args, **kwargs)
+
+        FakeProvider.text_chat = foreign
+        guard2 = BudgetGuard(
+            GuardConfig(
+                timezone="UTC",
+                timezone_obj=TZ,
+                daily_token_limit=1000,
+                modes=("daily_budget", "error_guard"),
+            ),
+            Path(self.tmp.name) / "state2.json",
+            now_fn=self.clock,
+        )
+        patcher2 = ProviderPatcher(guard2)
+        patcher2.install()
+        patcher2.uninstall()
+        provider = FakeProvider()
+        response = await provider.text_chat()
+        self.assertEqual(response.completion_text, "ok")
+        self.assertEqual(provider.calls, 1)
+
     async def test_error_breaker_retriggers_and_success_clears(self):
         provider = ErrorProvider()
-        with self.assertRaises(FakeError):
+        with self.assertRaises(LLMBudgetBlocked):
             await provider.text_chat()
-        self.assertEqual(len(self.triggers), 1)
-        self.assertEqual(self.triggers[0].code, 402)
+        self.assertTrue(self.guard.snapshot()["error_tripped"])
         with self.assertRaises(LLMBudgetBlocked):
             await FakeProvider().text_chat()
         self.clock.advance(minutes=30)
@@ -271,6 +317,33 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.patcher.covered_instances(manager), 2)
         self.assertEqual(self.patcher.covered_instances(None), 0)
 
+    async def test_new_install_deactivates_hidden_old_wrapper(self):
+        old_wrapper = FakeProvider.text_chat
+
+        async def foreign(provider_self, *args, **kwargs):
+            return await old_wrapper(provider_self, *args, **kwargs)
+
+        FakeProvider.text_chat = foreign
+        guard2 = BudgetGuard(
+            GuardConfig(
+                timezone="UTC",
+                timezone_obj=TZ,
+                daily_token_limit=1000,
+                modes=("daily_budget", "error_guard"),
+            ),
+            Path(self.tmp.name) / "state3.json",
+            now_fn=self.clock,
+        )
+        patcher2 = ProviderPatcher(guard2)
+        patcher2.install()
+        try:
+            # The old wrapper is hidden under `foreign`; it must be inactive.
+            patcher2.uninstall()
+            response = await FakeProvider().text_chat()
+            self.assertEqual(response.completion_text, "ok")
+        finally:
+            patcher2.uninstall()
+
     async def test_source_limit_uses_current_plugin_context(self):
         self.guard.config.source_limits = (
             type("L", (), {"source": "astrbot_plugin_test", "daily_tokens": 12})(),
@@ -289,17 +362,6 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             current_plugin_id.reset(token)
 
 
-class Platform:
-    def __init__(self, pid, name="aiocqhttp", status="running", support=True):
-        self._meta = SimpleNamespace(
-            id=pid, name=name, support_proactive_message=support
-        )
-        self.status = SimpleNamespace(value=status)
-
-    def meta(self):
-        return self._meta
-
-
 class FakeContext:
     def __init__(self, admins, platforms, results):
         self.admins = admins
@@ -309,81 +371,6 @@ class FakeContext:
 
     def get_config(self):
         return {"admins_id": self.admins}
-
-    async def send_message(self, target, chain):
-        self.sent.append(target)
-        result = self.results.get(target, False)
-        if isinstance(result, Exception):
-            raise result
-        return result
-
-
-class NotifierTests(unittest.IsolatedAsyncioTestCase):
-    async def test_current_session_success_does_not_switch(self):
-        ctx = FakeContext(["123"], [Platform("bot1")], {"umo1": True})
-        notifier = AdminNotifier(ctx)
-        result = await notifier.notify("hello", current_umo="umo1", current_platform_id="bot1", current_platform_name="aiocqhttp")
-        self.assertTrue(result.success)
-        self.assertEqual(ctx.sent, ["umo1"])
-
-    async def test_switches_up_to_three_bots_and_finds_working_one(self):
-        platforms = [Platform("bot1")] + [Platform(f"bot{i}") for i in range(2, 6)]
-        results = {
-            "umo1": False,
-            "bot1:FriendMessage:123": False,
-            "bot2:FriendMessage:123": False,
-            "bot3:FriendMessage:123": True,
-        }
-        ctx = FakeContext(["123"], platforms, results)
-        notifier = AdminNotifier(ctx)
-        result = await notifier.notify("hello", current_umo="umo1", current_platform_id="bot1", current_platform_name="aiocqhttp", max_alternatives=3)
-        self.assertTrue(result.success)
-        self.assertIn("bot3:FriendMessage:123", ctx.sent)
-        self.assertNotIn("bot4:FriendMessage:123", ctx.sent)
-
-    async def test_all_fail_logs_red_critical(self):
-        platforms = [Platform("bot1")] + [Platform(f"bot{i}") for i in range(2, 6)]
-        ctx = FakeContext(["123"], platforms, {})
-        logger = mock.Mock()
-        notifier = AdminNotifier(ctx, logger=logger, max_alternatives=3)
-        result = await notifier.notify("hello", current_umo="umo1", current_platform_id="bot1", current_platform_name="aiocqhttp")
-        self.assertFalse(result.success)
-        logger.critical.assert_called_once()
-        self.assertIn("红色告警", logger.critical.call_args[0][0])
-        self.assertNotIn("bot5:FriendMessage:123", ctx.sent)
-
-    async def test_skips_stopped_and_other_adapter_platforms(self):
-        platforms = [
-            Platform("bot1"),
-            Platform("bot2", status="stopped"),
-            Platform("bot3", name="webchat"),
-            Platform("bot4", name="aiocqhttp"),
-        ]
-        ctx = FakeContext(["123"], platforms, {"bot4:FriendMessage:123": True})
-        notifier = AdminNotifier(ctx)
-        result = await notifier.notify("hello", current_umo="umo1", current_platform_id="bot1", current_platform_name="aiocqhttp")
-        self.assertTrue(result.success)
-        self.assertIn("bot4:FriendMessage:123", ctx.sent)
-        self.assertNotIn("bot2:FriendMessage:123", ctx.sent)
-        self.assertNotIn("bot3:FriendMessage:123", ctx.sent)
-
-    async def test_no_targets_logs_red(self):
-        ctx = FakeContext([], [], {})
-        logger = mock.Mock()
-        notifier = AdminNotifier(ctx, logger=logger)
-        result = await notifier.notify("hello")
-        self.assertFalse(result.success)
-        logger.critical.assert_called_once()
-
-    async def test_unknown_adapter_never_broadcasts_to_other_platforms(self):
-        platforms = [Platform("bot1"), Platform("bot2", name="webchat")]
-        ctx = FakeContext(["123"], platforms, {})
-        logger = mock.Mock()
-        notifier = AdminNotifier(ctx, logger=logger)
-        result = await notifier.notify("hello")
-        self.assertFalse(result.success)
-        self.assertEqual(ctx.sent, [])
-        logger.critical.assert_called_once()
 
 
 class MainTests(unittest.IsolatedAsyncioTestCase):
@@ -403,7 +390,7 @@ class MainTests(unittest.IsolatedAsyncioTestCase):
                 "daily_reset_time": "00:00",
                 "timezone": "Asia/Shanghai",
             },
-            "报错熔断": {"error_pause_minutes": 30, "error_notify": False},
+            "报错熔断": {"error_pause_minutes": 30},
         }
 
     async def asyncTearDown(self):
@@ -432,7 +419,7 @@ class MainTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event.stopped)
         self.assertIn("预算控制", result["text"])
 
-    async def test_llm_request_hook_blocks_with_message(self):
+    async def test_llm_request_hook_blocks_silently(self):
         self.plugin = self.plugin_cls(self.context, self.config)
         await self.plugin.initialize()
         self.plugin.guard.record_usage(
@@ -459,18 +446,7 @@ class MainTests(unittest.IsolatedAsyncioTestCase):
         event = Event()
         await self.plugin._on_llm_request(event, object())
         self.assertTrue(event.stopped)
-        self.assertTrue(event.results)
-        self.assertIn("每日预算已用完", event.results[0]["text"])
-
-    async def test_error_notice_text(self):
-        self.plugin = self.plugin_cls(self.context, self.config)
-        await self.plugin.initialize()
-        trigger = self.plugin.guard.on_provider_error(FakeError(402, "402 insufficient quota"))
-        self.assertIsNotNone(trigger)
-        text = self.plugin._render_error_notice(trigger)
-        self.assertIn("402", text)
-        self.assertIn("30 分钟", text)
-        self.assertIn("报错熔断", text)
+        self.assertEqual(event.results, [])
 
 
 if __name__ == "__main__":

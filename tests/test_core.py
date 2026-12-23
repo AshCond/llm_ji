@@ -75,7 +75,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg.manual_pause_hours, 1)
         self.assertEqual(cfg.error_pause_minutes, 30)
         self.assertEqual(cfg.error_codes, (400, 402, 403, 429))
-        self.assertEqual(cfg.error_notify_max_bots, 3)
         self.assertEqual(cfg.modes, ("daily_budget", "error_guard"))
 
     def test_grouped_config_parsing(self):
@@ -105,13 +104,6 @@ class SettingsTests(unittest.TestCase):
             "报错熔断": {
                 "error_pause_minutes": 45,
                 "error_codes": [402, "429", 999],
-                "error_notify": False,
-                "error_notify_max_bots": 5,
-            },
-            "提示与冷却": {
-                "block_reply_enabled": False,
-                "block_reply": "x {reason}",
-                "block_reply_cooldown_seconds": 0,
             },
         }
         cfg = GuardConfig.from_raw(raw)
@@ -128,10 +120,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg.source_limit_map, {"astrbot_plugin_x": 1200, "main": 800})
         self.assertEqual(cfg.error_pause_minutes, 45)
         self.assertEqual(cfg.error_codes, (402, 429))
-        self.assertFalse(cfg.error_notify)
-        self.assertEqual(cfg.error_notify_max_bots, 5)
-        self.assertFalse(cfg.block_reply_enabled)
-        self.assertEqual(cfg.block_reply_cooldown_seconds, 0)
         self.assertTrue(cfg.warnings)
 
     def test_invalid_values_fall_back_with_warnings(self):
@@ -149,7 +137,6 @@ class SettingsTests(unittest.TestCase):
             },
             "临时停用": {"manual_pause_hours": 0},
             "报错熔断": {"error_pause_minutes": 0, "error_codes": ["x", 999]},
-            "提示与冷却": {"block_reply_cooldown_seconds": -1},
         }
         cfg = GuardConfig.from_raw(raw)
         self.assertEqual(cfg.modes, ())
@@ -162,8 +149,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg.manual_pause_hours, 1)
         self.assertEqual(cfg.error_pause_minutes, 30)
         self.assertEqual(cfg.error_codes, ())
-        self.assertEqual(cfg.block_reply_cooldown_seconds, 60)
-        self.assertGreaterEqual(len(cfg.warnings), 8)
+        self.assertGreaterEqual(len(cfg.warnings), 7)
 
     def test_flat_fallback_and_source_normalization(self):
         cfg = GuardConfig.from_raw({"enabled": False, "daily_token_limit": 123})
@@ -371,19 +357,13 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(guard.record_usage(500, created_at=old, now=self.clock.value))
         self.assertEqual(guard.snapshot(self.clock.value)["daily_used"], 0)
 
-    def test_block_message_and_notify_cooldown(self):
-        guard = self.make_guard(
-            block_reply="原因={reason};恢复={resume};用={used};限={limit};余={remaining}"
-        )
-        block = BlockReason("daily_budget", "每日预算已用完", self.clock.value + timedelta(hours=3))
-        text = guard.render_block_message(block, self.clock.value)
-        self.assertIn("原因=每日预算已用完", text)
-        self.assertIn("恢复=2026-12-21 00:00", text)
-        self.assertIn("限=1,000", text)
-        self.assertTrue(guard.should_notify("s1", self.clock.value, 60))
-        self.assertFalse(guard.should_notify("s1", self.clock.value, 60))
-        self.clock.advance(seconds=61)
-        self.assertTrue(guard.should_notify("s1", self.clock.value, 60))
+    def test_blocked_call_is_base_exception(self):
+        guard = self.make_guard()
+        guard.record_usage(1000, created_at=self.clock.value, now=self.clock.value)
+        with self.assertRaises(LLMBudgetBlocked) as ctx:
+            guard.before_call("main", self.clock.value)
+        self.assertNotIsInstance(ctx.exception, Exception)
+        self.assertEqual(guard.snapshot(self.clock.value)["blocked_count"], 1)
 
     def test_active_time_segment_helper(self):
         segments = ((1380, 420),)

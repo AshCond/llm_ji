@@ -23,8 +23,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .core.database import UsageSnapshot, fetch_period_usage
-from .core.guard import BudgetGuard, ErrorTrigger
-from .core.notifier import AdminNotifier
+from .core.guard import BudgetGuard
 from .core.provider_patch import ProviderPatcher
 from .core.settings import (
     MODE_DAILY_BUDGET,
@@ -35,7 +34,7 @@ from .core.settings import (
     GuardConfig,
 )
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 
 def _plugin_data_dir() -> Path:
@@ -60,9 +59,7 @@ class LLMBudgetGuardPlugin(Star):
         self.config = config
         self.guard: BudgetGuard | None = None
         self.patcher: ProviderPatcher | None = None
-        self.notifier: AdminNotifier | None = None
         self._maintenance_task: asyncio.Task | None = None
-        self._notify_tasks: set[asyncio.Task] = set()
         self._provider_count = 0
         self._provider_instance_count = 0
         self._db_ok = False
@@ -82,16 +79,7 @@ class LLMBudgetGuardPlugin(Star):
             data_dir / "state.json",
             logger=self.logger,
         )
-        self.notifier = AdminNotifier(
-            self.context,
-            self.logger,
-            max_alternatives=cfg.error_notify_max_bots,
-        )
-        self.patcher = ProviderPatcher(
-            self.guard,
-            self.logger,
-            on_error_trigger=self._on_error_trigger,
-        )
+        self.patcher = ProviderPatcher(self.guard, self.logger)
         self._provider_count = self.patcher.install()
         self._provider_instance_count = self.patcher.covered_instances(
             getattr(self.context, "provider_manager", None)
@@ -128,13 +116,6 @@ class LLMBudgetGuardPlugin(Star):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-        notify_tasks = list(self._notify_tasks)
-        if notify_tasks:
-            # Let an in-flight alert finish briefly before reloading the plugin.
-            _, pending = await asyncio.wait(notify_tasks, timeout=3)
-            for notify_task in pending:
-                notify_task.cancel()
-        self._notify_tasks.clear()
         if self.patcher is not None:
             self.patcher.uninstall()
         if self.guard is not None:
@@ -234,20 +215,7 @@ class LLMBudgetGuardPlugin(Star):
             if not blocks:
                 return
             guard.mark_blocked(blocks[0], now)
-            if not guard.config.block_reply_enabled:
-                event.stop_event()
-                return
-            session_key = str(getattr(event, "unified_msg_origin", "") or "")
-            if not guard.should_notify(
-                session_key, now, guard.config.block_reply_cooldown_seconds
-            ):
-                event.stop_event()
-                return
-            text = guard.render_block_message(blocks[0], now)
-            # Set the friendly result first, then stop: AstrBot's stop_event()
-            # preserves an existing result chain, while a later set_result would
-            # replace the stop-typed result.
-            event.set_result(event.plain_result(text))
+            # Silent interception: stop the event without producing a message.
             event.stop_event()
         except Exception:
             self.logger.exception("预算拦截钩子异常，放行本次请求")
@@ -401,102 +369,3 @@ class LLMBudgetGuardPlugin(Star):
             pass
         self._source_names[key] = display
         return display
-
-    # ---------------------------------------------------------- error notify
-    def _on_error_trigger(self, trigger: ErrorTrigger) -> None:
-        if self.guard is None:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self.logger.warning(
-                "预算控制：报错熔断触发但当前没有运行中的事件循环，跳过通知"
-            )
-            return
-        context_info = self._current_notify_context()
-        task = loop.create_task(
-            self._notify_error(trigger, context_info),
-            name="llm_budget_guard_error_notify",
-        )
-        self._notify_tasks.add(task)
-        task.add_done_callback(self._notify_tasks.discard)
-
-    @staticmethod
-    def _current_notify_context() -> dict[str, Any]:
-        try:
-            from astrbot.core.platform.astr_message_event import (
-                current_message_event,
-            )
-
-            event = current_message_event.get()
-        except Exception:
-            event = None
-        if event is None:
-            return {"umo": None, "platform_id": None, "platform_name": None}
-        try:
-            umo = getattr(event, "unified_msg_origin", None)
-        except Exception:
-            umo = None
-        try:
-            platform_id = event.get_platform_id()
-        except Exception:
-            platform_id = None
-        try:
-            platform_name = event.get_platform_name()
-        except Exception:
-            platform_name = None
-        if platform_id is None and isinstance(umo, str) and ":" in umo:
-            platform_id = umo.split(":", 1)[0] or None
-        return {
-            "umo": umo,
-            "platform_id": platform_id,
-            "platform_name": platform_name,
-        }
-
-    def _render_error_notice(self, trigger: ErrorTrigger) -> str:
-        guard = self.guard
-        assert guard is not None
-        cfg = guard.config
-        snap = guard.snapshot()
-        used = int(snap["daily_used"])
-        limit = int(snap["daily_limit"])
-        if trigger.code is not None:
-            code_text = f"{trigger.code}（{trigger.reason}）"
-        else:
-            code_text = trigger.reason
-        prefix = "仍未恢复：" if trigger.trip_count > 1 else ""
-        return (
-            "【预算控制】"
-            + prefix
-            + f"检测到模型调用报错 {code_text}。"
-            + f"已自动停用 LLM {cfg.error_pause_minutes} 分钟，"
-            + f"预计 {guard.format_local(trigger.pause_until)} 恢复。"
-            + "到点会放行下一次真实调用探测；仍报错会继续停用同样时长，调用成功才解除。"
-            + f"今日用量：{used:,} / {limit:,}。"
-            + "如已充值无需改配置；也可在配置页取消勾选「报错熔断」立即解除。"
-        )
-
-    async def _notify_error(
-        self, trigger: ErrorTrigger, context_info: dict[str, Any]
-    ) -> None:
-        guard = self.guard
-        if guard is None or self.notifier is None:
-            return
-        if not guard.config.error_notify:
-            return
-        try:
-            text = self._render_error_notice(trigger)
-            result = await self.notifier.notify(
-                text,
-                current_umo=context_info.get("umo"),
-                current_platform_id=context_info.get("platform_id"),
-                current_platform_name=context_info.get("platform_name"),
-                max_alternatives=guard.config.error_notify_max_bots,
-            )
-            if result.success:
-                self.logger.info("预算控制：报错熔断通知已发送")
-        except Exception:
-            self.logger.critical(
-                "【红色告警】预算控制报错通知异常，请检查通知链路",
-                exc_info=True,
-            )
