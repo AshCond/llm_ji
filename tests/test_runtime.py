@@ -181,6 +181,22 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(chunks), 2)
         self.assertEqual(self.guard.snapshot()["daily_used"], 12)
 
+    async def test_stream_closed_in_other_context_does_not_raise(self):
+        import contextvars
+
+        provider = FakeProvider()
+        agen = provider.text_chat_stream()
+        first = await agen.__anext__()
+        self.assertTrue(first.is_chunk)
+
+        # 模拟宿主在另一个 Context 里关闭/回收异步生成器
+        ctx = contextvars.Context()
+
+        async def close_stream():
+            await agen.aclose()
+
+        await asyncio.create_task(close_stream(), context=ctx)
+
     async def test_blocked_call_does_not_reach_provider(self):
         self.guard.record_usage(
             1000, created_at=self.clock.value, now=self.clock.value

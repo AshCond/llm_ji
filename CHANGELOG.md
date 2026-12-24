@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.1] - 2026-12-24
+
+### 修复
+
+- 修复流式调用在异步生成器被其它 Context 关闭或回收时，`_CALL_STACK.reset(token)` 抛出 `ValueError: ... was created in a different Context` 的问题。两处 reset 改为容错释放，不再刷 `Task exception was never retrieved`。
+
+### 测试
+
+- 新增回归测试：在另一个 Context 中关闭流式生成器不抛异常。
+- 全量单元测试通过：RAN 45 / PASS 45 / FAIL 0 / ERR 0。
+
 ## [1.2.0] - 2026-12-23
 
 ### 变更

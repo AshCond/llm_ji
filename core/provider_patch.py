@@ -35,6 +35,17 @@ _CALL_STACK: ContextVar[tuple["CallTracker", ...]] = ContextVar(
 _HOLDER_ATTR = "_llm_budget_guard_holders"
 
 
+def _reset_call_stack(token: Any) -> None:
+    """Reset the call stack, tolerating async-generator cleanup in another context."""
+    try:
+        _CALL_STACK.reset(token)
+    except ValueError:
+        # An async generator can be closed or finalized from a different Context
+        # (for example by the event loop's task cleanup), where this token is
+        # no longer valid. The context itself is being torn down, so skip it.
+        pass
+
+
 def current_plugin_source() -> str:
     """Return the normalized source key of the current plugin call."""
 
@@ -468,7 +479,7 @@ class ProviderPatcher:
             self._raise_if_blocked(provider)
             raise
         finally:
-            _CALL_STACK.reset(token)
+            _reset_call_stack(token)
         self._after_response(response, tracker, provider)
         return response
 
@@ -509,7 +520,7 @@ class ProviderPatcher:
                         await aclose()
                     except Exception:
                         pass
-            _CALL_STACK.reset(token)
+            _reset_call_stack(token)
         self._after_response(final_response, tracker, provider, last_usage)
 
     # ----------------------------------------------------------- usage writer

@@ -67,7 +67,7 @@ class PackageTests(unittest.TestCase):
     def test_metadata_and_docs_core(self):
         self.assertIn("name: llm_ji", self.metadata_text)
         self.assertIn("display_name: 预算控制", self.metadata_text)
-        self.assertIn("version: 1.2.0", self.metadata_text)
+        self.assertIn("version: 1.2.1", self.metadata_text)
         self.assertIn("astrbot_version: \">=4.30.0\"", self.metadata_text)
         self.assertIn(
             "repo: https://github.com/AshCond/llm_ji",
@@ -79,6 +79,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn("临时停用", self.readme)
         self.assertIn("## [1.0.1] - 2026-12-21", self.changelog)
         self.assertIn("## [1.1.0] - 2026-12-23", self.changelog)
+        self.assertIn("## [1.2.1] - 2026-12-24", self.changelog)
         self.assertIn("## [1.2.0] - 2026-12-23", self.changelog)
         self.assertIn("## [1.0.0] - 2026-12-20", self.changelog)
         self.assertIn("Keep a Changelog", self.changelog)
