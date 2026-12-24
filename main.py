@@ -34,7 +34,7 @@ from .core.settings import (
     GuardConfig,
 )
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 
 def _plugin_data_dir() -> Path:
